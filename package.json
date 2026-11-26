@@ -1,0 +1,50 @@
+{
+  "name": "gp-refino-sp",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "GP Pessoal — app de escala/pessoal do Refino para SharePoint, sem servidor (banco em memória + biblioteca do site).",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "verificar": "bash scripts/verificar.sh",
+    "security:audit": "bash scripts/audit-gate.sh"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "^5.90.16",
+    "crypto-js": "^4.2.0",
+    "exceljs": "^4.4.0",
+    "html-to-image": "^1.11.13",
+    "jszip": "^3.10.2",
+    "lucide-react": "^0.344.0",
+    "qrcode": "^1.5.4",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-router-dom": "^7.12.0",
+    "recharts": "^3.7.0"
+  },
+  "devDependencies": {
+    "@supabase/supabase-js": "^2.39.7",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/jest-dom": "^7.0.1",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.7",
+    "@types/crypto-js": "^4.2.2",
+    "@types/qrcode": "^1.5.6",
+    "@types/react": "^18.2.66",
+    "@types/react-dom": "^18.2.22",
+    "@types/recharts": "^1.8.29",
+    "@vitejs/plugin-react": "^4.2.1",
+    "audit-ci": "^7.1.0",
+    "autoprefixer": "^10.4.19",
+    "jsdom": "^30.1.0",
+    "postcss": "^8.4.38",
+    "tailwindcss": "^3.4.3",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.1",
+    "vitest": "^4.1.11"
+  }
+}
