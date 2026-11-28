@@ -173,10 +173,7 @@ export class Consulta implements PromiseLike<RespostaBanco> {
 
   constructor(nome: string) {
     this.tabela = nome as NomeTabela;
-    if (!(nome in CHAVE_PRIMARIA)) {
-      // Deixa construir, mas falha ao executar: tabela desconhecida no app local.
-      this.filtros.push(() => { throw new ErroBanco('42P01', `tabela inexistente no app local: ${nome}`); });
-    }
+    // Tabela desconhecida: constrói, mas falha ao executar (ver `executar`).
   }
 
   // select() guarda a string de colunas só para os EMBEDS (join aninhado do
@@ -223,6 +220,9 @@ export class Consulta implements PromiseLike<RespostaBanco> {
   }
 
   private executar(): RespostaBanco {
+    // Antes de qualquer acesso: tabela fora do registro dá o erro claro (PostgREST: 42P01),
+    // não um TypeError de `undefined.filter` lá embaixo.
+    if (!(this.tabela in CHAVE_PRIMARIA)) throw new ErroBanco('42P01', `tabela inexistente no app local: ${this.tabela}`);
     const chave = CHAVE_PRIMARIA[this.tabela];
     // A view de postos é computada em leitura; ninguém escreve nela.
     const linhas = this.modo === 'select' && this.tabela === 'work_stations_with_current_config'

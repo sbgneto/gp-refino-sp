@@ -45,9 +45,10 @@ SharePoint daqui — o teste de ponta a ponta é do usuário, no site de teste.
   (arrays em memória + IndexedDB). O tipo `SupabaseClient` em `supabase.ts` é só para o `tsc`.
   `@supabase/supabase-js` é **devDependency, só para tipos** — não pode entrar no bundle.
 - **Persistência**: `local/sharepoint/sharepointClient.ts` fala REST **same-origin** (`/_api/...`) com
-  o SSO do usuário (sem Entra, sem consentimento de admin). Dados em `SiteAssets/gp-pessoal-dados.json`
-  (`dadosSharePoint.ts`), auditoria em arquivos à parte, lease na List `GPEdicao`, acessos na List
-  `GPUsuarios`. Todas as leituras usam `cache: 'no-store'` (sem isso o navegador serve dado velho e o
+  o SSO do usuário (sem Entra, sem consentimento de admin). **Um app, uma pasta por setor**
+  (`setores.ts`: `SiteAssets/GP/setores/<slug>/dados.json`, `auditoria.json`, `auditoria-offline.json`,
+  `setor.json`); `dadosSharePoint.ts` lê/grava por `Setor`. Lease na List `GPEdicao` (um item por setor)
+  e acessos na List `GPUsuarios` (um item por login, papel por setor). Todas as leituras usam `cache: 'no-store'` (sem isso o navegador serve dado velho e o
   colega "não vê a mudança").
 - **Retrato ↔ banco**: `local/snapshot.ts` (`importarSnapshot`) carrega o JSON no `estado`;
   `local/sincronizarPasta.ts` (`snapshotAtual`) monta o JSON de volta. As duas pontas precisam
@@ -104,6 +105,8 @@ Comportamentos que imitam o Postgres e que **não** podem ser "simplificados":
 - `AllocationUpdateOptions.employees` deve ser usado na sanitização das alocações: sem ele, o reforço
   recém-criado (cujo registro ainda não está na lista) é descartado e "some" depois de salvar.
 - Os hooks do GP Refino leem janelas de ±45 dias; o arquivo de dados traz a mesma janela.
+- Componente auxiliar (ex.: `Moldura`) **fora** do render de quem o usa: declarado dentro, vira tipo novo a
+  cada render e remonta os filhos (o campo de texto perde o foco a cada tecla).
 - `exceljs` **sempre** com `await import('exceljs')`, nunca import estático.
 - Fim de linha **LF**. Sem `dangerouslySetInnerHTML`, sem credencial no código.
 - Auditoria com `->>`: `details` é objeto no banco local; chave nova de filtro precisa existir no log.
@@ -124,23 +127,32 @@ Lacunas conhecidas em relação ao online (não portadas por não serem usadas h
 - Inicialização mensal automática, candidatura a reforço e pedido de permuta dependem de fluxos de
   servidor/push do online e não estão ligados.
 
-## Multissetor (planejado — ainda não implementado)
+## Multissetor (implementado)
 
-Hoje **um site = um setor**, com nomes fixos de arquivo/lista relativos ao site. Replicar o app por
-setor exige subir o bundle em cada site. O desenho aprovado: **um app central** (um único
-`gp-pessoal.js`) e **uma pasta por setor** com os dados dele:
+Um único `gp-pessoal.js` atende todos os setores; cada setor é uma **pasta** (`GP/setores/<slug>/`).
+Guia operacional completo: `docs/multissetor.md`.
 
-```
-SiteAssets/gp-pessoal.js
-<Biblioteca>/GP/setores/<slug>/dados.json | auditoria.json | auditoria-offline.json | trava.json
-```
-
-Mudanças localizadas: `sharepointClient.ts` (listar pastas, caminho-base), `dadosSharePoint.ts`
-(caminhos por `slug`), `armazemSharePoint.ts` (lease em `trava.json` por setor), `acessosSharePoint.ts`
-(papel por pessoa **e** setor), `AppSharePoint.tsx` (seletor de setor no bootstrap, `?setor=<slug>`).
-Isolamento por **permissão nativa do SharePoint** na pasta do setor (quem não tem acesso não vê o
-setor); o papel dentro do setor continua no app. Ao implementar, mantenha o `ArmazemTrava` e atualize
-este trecho e o README.
+- **`Setor`** (`setores.ts`) carrega `slug`, `nome`, `pasta` e os nomes de arquivo. **Todo acesso a
+  arquivo do setor passa por ele** (`caminhoDoArquivo`, `setor.pasta`/`setor.arq.*`) — nunca monte
+  caminho à mão. O **setor legado** (`slug = 'legado'`, reservado) usa os nomes antigos em `SiteAssets`
+  (`gp-pessoal-dados.json`…) e mantém funcionando os sites de "um setor por site".
+- **Bootstrap** (`AppSharePoint.tsx`): SSO → `listarSetores` → escolhe (`?setor=<slug>` na URL, depois o
+  último usado em `localStorage`, depois o único existente) ou mostra a tela de setores. `abrir(setor)`
+  carrega papel + dados + auditoria e faz `qc.clear()`; `ListaSP` tem `key={setor.slug}` — trocar de
+  setor **remonta tudo**, então nada do setor anterior vaza (cache, auditoria base, estado das telas).
+- **Isolamento** = permissão nativa da **pasta** no SharePoint (o REST já omite o que a pessoa não vê).
+  O **papel dentro do setor** é do app (`acessosSharePoint.ts`: `{ setores: { <slug>: {...} } }` no item
+  do login; o formato antigo, com campos no topo, é lido como `legado` e migrado ao gravar).
+- **Lease por setor** (`armazemSharePoint.ts`): item com `Title = slug` e o JSON no campo `Lease`. A
+  criação concorrente do item é resolvida pelo **menor Id** (o duplicado é apagado).
+- **Criar/importar** setor sempre cria a pasta e o manifesto (`criarPastaDoSetor`) **depois** de validar o
+  arquivo; recusa slug repetido, inválido ou reservado.
+- **Filtros OData**: valor de e-mail/slug em `$filter` leva `encodeURIComponent(valor.replace(/'/g,"''"))`
+  — sem o encode, um `+` no e-mail vira espaço; sem as aspas dobradas, a consulta quebra.
+- **Gravar pode falhar** (sem escrita na pasta, sessão expirada). `persistir()` em `ListaSP` avisa por
+  toast — nunca chame `salvarDados`/`salvarAuditoria` com `void` solto.
+- Testes: `local/teste/clienteFalso.ts` é um SharePoint falso em memória (pastas, arquivos, Lists, o
+  subconjunto de OData usado). O REST real só se confirma no site de teste.
 
 ## Como trabalhamos
 

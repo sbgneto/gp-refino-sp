@@ -7,9 +7,10 @@
  * Vínculo usuário↔empregado é manual (feito depois); por ora o ADMIN é quem é
  * admin do site, e os demais entram em leitura.
  */
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { ShieldCheck, PencilLine, LogOut, Lock, Loader2, Upload, RefreshCw, UsersRound, Maximize2, Minimize2, Settings, UserCog, ChevronDown } from 'lucide-react';
+import { useToast } from '../../components/ToastProvider';
+import { ShieldCheck, PencilLine, LogOut, Lock, Loader2, Upload, RefreshCw, UsersRound, Maximize2, Minimize2, Settings, UserCog, ChevronDown, ArrowLeftRight, Building2 } from 'lucide-react';
 import { useEmployees, EMPLOYEES_QUERY_KEY } from '../../hooks/useEmployees';
 import { useProficiencyData, attachProficiency, PROFICIENCY_QUERY_KEY } from '../../hooks/useProficiency';
 import { getPhttVigente, getPhtVigente } from '../../utils/scheduleUtils';
@@ -27,7 +28,8 @@ import { persistirEmpregados } from '../edicao';
 import { definirUsuarioAuditoria } from '../auditoria';
 import { SharePointClient, UsuarioSP } from './sharepointClient';
 import { armazemSharePoint } from './armazemSharePoint';
-import { carregarDados, salvarDados, importarSeed, criarSetorDoZero, carregarAuditoria, salvarAuditoria } from './dadosSharePoint';
+import { carregarDados, salvarDados, importarSetor, criarSetorDoZero, carregarAuditoria, salvarAuditoria, caminhoDados } from './dadosSharePoint';
+import { Setor, listarSetores } from './setores';
 import { resolverPapel, Vinculo, chaveLogin } from './acessosSharePoint';
 import { GerenciarUsuarios } from './GerenciarUsuarios';
 import { ConfiguracoesReal } from './ConfiguracoesReal';
@@ -84,12 +86,13 @@ function ehSystem(emp: Employee, setorId: string): boolean {
 
 /* ---------------- App interno (dados já carregados) ---------------- */
 
-const ListaSP: React.FC<{ sp: SharePointClient; meta: MetaPessoal; usuario: UsuarioSP; acesso: Vinculo }> = ({ sp, meta, usuario, acesso }) => {
+const ListaSP: React.FC<{ sp: SharePointClient; setor: Setor; meta: MetaPessoal; usuario: UsuarioSP; acesso: Vinculo; podeTrocar: boolean; aoTrocarSetor: () => void }> = ({ sp, setor, meta, usuario, acesso, podeTrocar, aoTrocarSetor }) => {
   const { data: rawEmpregados = [], isLoading } = useEmployees(meta.setorId);
   const { data: prof } = useProficiencyData(meta.setorId);
   const empregados = useMemo(() => attachProficiency(rawEmpregados, prof), [rawEmpregados, prof]);
   const hoje = getTodayLocal();
   const qc = useQueryClient();
+  const toast = useToast();
   const [busca, setBusca] = useState('');
   const [selecionadoId, setSelecionadoId] = useState<string | null>(null);
   const [aba, setAba] = useState<'pessoal' | 'diario' | 'ferias' | 'estatisticas' | 'reforcos' | 'draft' | 'parada' | 'proficiencia' | 'registros'>('pessoal');
@@ -146,20 +149,33 @@ const ListaSP: React.FC<{ sp: SharePointClient; meta: MetaPessoal; usuario: Usua
   // Perfis simuláveis: de GERENTE para baixo.
   const PERFIS_SIMULAVEIS: UserRole[] = [UserRole.GERENTE, UserRole.COORDENADOR, UserRole.SUPERVISOR, UserRole.FACILITADOR, UserRole.EMPREGADO];
 
-  const armazem = useMemo(() => armazemSharePoint(sp), [sp]);
+  const armazem = useMemo(() => armazemSharePoint(sp, setor.slug), [sp, setor.slug]);
   const edicao = useTrava(armazem, usuarioId, usuario.title);
 
   // Auditoria: quem assina as alterações é o usuário logado (SSO).
   useEffect(() => { definirUsuarioAuditoria(usuarioId, usuario.title); }, [usuarioId, usuario.title]);
 
+  // Gravar no SharePoint pode falhar (sem permissão de escrita na pasta, sessão expirada, rede).
+  // Falhar calado seria perder o trabalho sem ninguém saber: avisa, e só uma vez por rajada.
+  const avisouFalha = React.useRef(false);
+  const persistir = () => {
+    if (!edicao.souEditor) return;
+    void Promise.all([salvarDados(sp, setor, meta), salvarAuditoria(sp, setor)])
+      .then(() => { avisouFalha.current = false; })
+      .catch((e: unknown) => {
+        if (avisouFalha.current) return;
+        avisouFalha.current = true;
+        toast.error('Não consegui salvar no SharePoint — suas alterações podem se perder. ' + (e instanceof Error ? e.message : String(e)));
+      });
+  };
   const aoAlterar = () => {
     void qc.invalidateQueries({ queryKey: EMPLOYEES_QUERY_KEY });
     void qc.invalidateQueries({ queryKey: PROFICIENCY_QUERY_KEY });
-    if (edicao.souEditor) { void salvarDados(sp, meta); void salvarAuditoria(sp); }
+    persistir();
   };
   // Persistência PURA (sem invalidar): a Proficiência ouve as invalidações de
   // 'proficiency'/'employees' e grava — usar aoAlterar aqui daria laço.
-  const aoPersistirBiblioteca = () => { if (edicao.souEditor) { void salvarDados(sp, meta); void salvarAuditoria(sp); } };
+  const aoPersistirBiblioteca = persistir;
 
   // Visualizador: relê o arquivo da biblioteca (sem cache) e, quando muda,
   // invalida tudo e BUMPA a versão — isso remonta as telas que leem o banco em
@@ -170,19 +186,19 @@ const ListaSP: React.FC<{ sp: SharePointClient; meta: MetaPessoal; usuario: Usua
   const puxarDados = React.useCallback(async (manual = false) => {
     if (manual) setAtualizando(true);
     try {
-      const txt = await sp.baixarArquivo(`${sp.caminhoServidor}/SiteAssets/gp-pessoal-dados.json`);
+      const txt = await sp.baixarArquivo(caminhoDados(sp, setor));
       if (!txt) return;
       if (txt !== ultimaLeitura.current) {
         ultimaLeitura.current = txt;
         const { importarSnapshot } = await import('../snapshot');
         await importarSnapshot(JSON.parse(txt));
-        await carregarAuditoria(sp);
+        await carregarAuditoria(sp, setor);
         await qc.invalidateQueries();
         setVersaoDados(v => v + 1);
       }
     } catch { /* próximo ciclo */ }
     finally { if (manual) setAtualizando(false); }
-  }, [sp, qc]);
+  }, [sp, qc, setor]);
 
   useEffect(() => {
     if (edicao.souEditor) return; // o editor é a fonte; não sobrescreve as edições dele
@@ -228,7 +244,7 @@ const ListaSP: React.FC<{ sp: SharePointClient; meta: MetaPessoal; usuario: Usua
   // Subtela (Usuários / Configurações / Perfil): ocupa a ÁREA DE CONTEÚDO, abaixo
   // da barra superior — que fica sempre visível. Cada uma tem seu próprio "Voltar".
   const subView = (verUsuarios && ehAdmin)
-    ? <GerenciarUsuarios sp={sp} empregados={empregadosVisiveis} meuLogin={chaveLogin(usuario.email || usuario.upn)} onVoltar={() => setVerUsuarios(false)} />
+    ? <GerenciarUsuarios sp={sp} slug={setor.slug} setorNome={meta.setorNome} empregados={empregadosVisiveis} meuLogin={chaveLogin(usuario.email || usuario.upn)} onVoltar={() => setVerUsuarios(false)} />
     : (verConfig && souEditor)
       ? <ConfiguracoesReal meta={meta} empregados={empregados} usuario={{ id: usuarioId, name: usuario.title, role }} aoAlterar={aoAlterar} aoVoltar={() => setVerConfig(false)} />
       : (aba === 'pessoal' && selecionado)
@@ -282,6 +298,9 @@ const ListaSP: React.FC<{ sp: SharePointClient; meta: MetaPessoal; usuario: Usua
               ) : podeEditar ? (
                 <button onClick={() => void edicao.entrarEdicao()} className="text-xs font-bold px-2 py-1 rounded-full bg-white text-[#007f3f] hover:bg-white/90 flex items-center gap-1"><PencilLine size={13} /> {edicao.estado === 'expirada' ? 'Assumir edição' : 'Editar'}</button>
               ) : null}
+              {podeTrocar && (
+                <button title="Trocar de setor" onClick={() => { if (edicao.souEditor) void edicao.sairEdicao(); aoTrocarSetor(); }} className={btnIcone}><ArrowLeftRight size={16} /></button>
+              )}
               {podeSimular && <SeletorSimulacao valor={perfilSimulado} opcoes={PERFIS_SIMULAVEIS} aoEscolher={setPerfilSimulado} escuro={souEditor} />}
               {!souEditor && <button title="Atualizar (buscar mudanças)" onClick={() => void puxarDados(true)} disabled={atualizando} className={btnIcone}><RefreshCw size={16} className={atualizando ? 'animate-spin' : ''} /></button>}
               {souEditor && <button title="Configurações do setor" onClick={() => setVerConfig(true)} className={btnIcone}><Settings size={16} /></button>}
@@ -366,18 +385,68 @@ const ListaSP: React.FC<{ sp: SharePointClient; meta: MetaPessoal; usuario: Usua
   );
 };
 
-/* ---------------- Bootstrap (SSO + carregar dados) ---------------- */
+/* ------------- Bootstrap (SSO + escolher o setor + carregar dados) ------------- */
+
+/** Moldura das telas de início. Fica FORA do componente: declarada dentro do render, seria
+ *  um tipo novo a cada tecla e remontaria os campos (o input perderia o foco). */
+const Moldura: React.FC<{ children: React.ReactNode; erro?: string }> = ({ children, erro }) => (
+  <div className="min-h-[60vh] flex items-center justify-center p-4 bg-slate-100">
+    <div className="bg-white rounded-2xl shadow-xl p-8 max-w-md w-full text-center">
+      <div className="w-16 h-16 rounded-full bg-[#007f3f] flex items-center justify-center mx-auto mb-4"><RefreshCw className="text-white" size={28} /></div>
+      <h1 className="text-xl font-bold text-slate-800 mb-1">GP Pessoal</h1>
+      {children}
+      {erro && <p className="text-xs text-red-600 font-bold mt-4 bg-red-50 border border-red-200 rounded p-2">{erro}</p>}
+    </div>
+  </div>
+);
+
+const chavePreferencia = (web: string) => `gp-pessoal:setor:${web}`;
+function lerPreferencia(web: string): string | null { try { return localStorage.getItem(chavePreferencia(web)); } catch { return null; } }
+function gravarPreferencia(web: string, slug: string | null): void {
+  try { if (slug) localStorage.setItem(chavePreferencia(web), slug); else localStorage.removeItem(chavePreferencia(web)); } catch { /* sem storage: ok */ }
+}
+/** `?setor=<slug>` na URL: o link de um setor abre direto nele. */
+function lerSetorDaUrl(): string | null { try { return new URLSearchParams(location.search).get('setor'); } catch { return null; } }
+function gravarSetorNaUrl(slug: string | null): void {
+  try {
+    const u = new URL(location.href);
+    if (slug) u.searchParams.set('setor', slug); else u.searchParams.delete('setor');
+    history.replaceState(null, '', u.toString());
+  } catch { /* página sem history: ok */ }
+}
 
 export const AppSharePoint: React.FC = () => {
+  const qc = useQueryClient();
   const [sp] = useState(() => new SharePointClient());
   const [usuario, setUsuario] = useState<UsuarioSP | null>(null);
+  const [setores, setSetores] = useState<Setor[]>([]);
+  const [setor, setSetor] = useState<Setor | null>(null);
   const [acesso, setAcesso] = useState<Vinculo | null>(null);
   const [meta, setMeta] = useState<MetaPessoal | null>(null);
-  const [fase, setFase] = useState<'carregando' | 'sem-dados' | 'pronto' | 'erro'>('carregando');
+  const [fase, setFase] = useState<'carregando' | 'escolher' | 'pronto' | 'erro'>('carregando');
   const [erro, setErro] = useState('');
   const [importando, setImportando] = useState(false);
   const [nomeNovo, setNomeNovo] = useState('');
   const [criando, setCriando] = useState(false);
+
+  /** Carrega um setor (papel, dados, auditoria) e o abre. Volta à escolha se falhar. */
+  const abrir = useCallback(async (alvo: Setor, u: UsuarioSP) => {
+    setFase('carregando'); setErro('');
+    try {
+      const ac = await resolverPapel(sp, u.email || u.upn || u.loginName, u.isSiteAdmin, alvo.slug);
+      const m = await carregarDados(sp, alvo);
+      if (!m) throw new Error(`O setor "${alvo.nome}" não tem o arquivo de dados (${alvo.arq.dados}).`);
+      await carregarAuditoria(sp, alvo);
+      qc.clear(); // nada do setor anterior fica em cache
+      setSetor({ ...alvo, nome: m.setorNome || alvo.nome });
+      setAcesso(ac); setMeta(m);
+      gravarPreferencia(sp.web, alvo.slug); gravarSetorNaUrl(alvo.slug);
+      setFase('pronto');
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : String(e));
+      setFase('escolher');
+    }
+  }, [sp, qc]);
 
   useEffect(() => {
     let vivo = true;
@@ -386,13 +455,14 @@ export const AppSharePoint: React.FC = () => {
         const u = await sp.currentUser();
         if (!vivo) return;
         setUsuario(u);
-        const ac = await resolverPapel(sp, u.email || u.upn || u.loginName, u.isSiteAdmin);
+        const lista = await listarSetores(sp);
         if (!vivo) return;
-        setAcesso(ac);
-        const m = await carregarDados(sp);
-        if (!vivo) return;
-        if (m) { await carregarAuditoria(sp); if (!vivo) return; setMeta(m); setFase('pronto'); }
-        else setFase('sem-dados');
+        setSetores(lista);
+        const alvo = lista.find(x => x.slug === lerSetorDaUrl())
+          ?? lista.find(x => x.slug === lerPreferencia(sp.web))
+          ?? (lista.length === 1 ? lista[0] : undefined);
+        if (alvo) await abrir(alvo, u);
+        else setFase('escolher');
       } catch (e) {
         if (!vivo) return;
         setErro(e instanceof Error ? e.message : String(e));
@@ -400,13 +470,24 @@ export const AppSharePoint: React.FC = () => {
       }
     })();
     return () => { vivo = false; };
-  }, [sp]);
+  }, [sp, abrir]);
 
-  const aoImportarSeed = async (arquivo: File) => {
+  const trocarSetor = useCallback(async () => {
+    qc.clear();
+    setMeta(null); setSetor(null); setAcesso(null); setErro('');
+    gravarPreferencia(sp.web, null); gravarSetorNaUrl(null);
+    setFase('carregando');
+    try { setSetores(await listarSetores(sp)); } catch { /* mantém a lista anterior */ }
+    setFase('escolher');
+  }, [sp, qc]);
+
+  const aoImportar = async (arquivo: File) => {
+    if (!usuario) return;
     setImportando(true); setErro('');
     try {
-      const m = await importarSeed(sp, await arquivo.text());
-      setMeta(m); setFase('pronto');
+      const { setor: novo } = await importarSetor(sp, await arquivo.text());
+      setSetores(await listarSetores(sp));
+      await abrir(novo, usuario);
     } catch (e) {
       setErro('Falha ao importar: ' + (e instanceof Error ? e.message : String(e)));
     } finally { setImportando(false); }
@@ -414,46 +495,58 @@ export const AppSharePoint: React.FC = () => {
 
   const aoCriarDoZero = async () => {
     const nome = nomeNovo.trim();
+    if (!usuario) return;
     if (!nome) { setErro('Informe o nome do setor.'); return; }
     setCriando(true); setErro('');
     try {
-      const m = await criarSetorDoZero(sp, nome);
-      setMeta(m); setFase('pronto');
+      const { setor: novo } = await criarSetorDoZero(sp, nome);
+      setSetores(await listarSetores(sp));
+      setNomeNovo('');
+      await abrir(novo, usuario);
     } catch (e) {
       setErro('Falha ao criar: ' + (e instanceof Error ? e.message : String(e)));
     } finally { setCriando(false); }
   };
 
-  const Moldura: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-    <div className="min-h-[60vh] flex items-center justify-center p-4 bg-slate-100">
-      <div className="bg-white rounded-2xl shadow-xl p-8 max-w-md w-full text-center">
-        <div className="w-16 h-16 rounded-full bg-[#007f3f] flex items-center justify-center mx-auto mb-4"><RefreshCw className="text-white" size={28} /></div>
-        <h1 className="text-xl font-bold text-slate-800 mb-1">GP Pessoal</h1>
-        {children}
-        {erro && <p className="text-xs text-red-600 font-bold mt-4 bg-red-50 border border-red-200 rounded p-2">{erro}</p>}
-      </div>
-    </div>
-  );
+  if (fase === 'carregando') return <Moldura erro={erro}><p className="text-sm text-slate-400 mt-6 flex items-center justify-center gap-2"><Loader2 className="animate-spin" size={16} /> Carregando…</p></Moldura>;
+  if (fase === 'erro') return <Moldura erro={erro}><p className="text-sm text-slate-500 mt-4">Não consegui iniciar.</p></Moldura>;
 
-  if (fase === 'carregando') return <Moldura><p className="text-sm text-slate-400 mt-6 flex items-center justify-center gap-2"><Loader2 className="animate-spin" size={16} /> Carregando…</p></Moldura>;
-  if (fase === 'erro') return <Moldura><p className="text-sm text-slate-500 mt-4">Não consegui iniciar.</p></Moldura>;
-
-  if (fase === 'sem-dados') {
-    const admin = usuario?.isSiteAdmin;
+  if (fase === 'escolher') {
+    const admin = !!usuario?.isSiteAdmin;
     return (
-      <Moldura>
-        {admin ? (
+      <Moldura erro={erro}>
+        {setores.length > 0 ? (
           <>
-            <p className="text-sm text-slate-500 mb-4">Ainda não há dados neste site. Importe o arquivo de migração (gerado no app online) para iniciar.</p>
+            <p className="text-sm text-slate-500 mb-3">Escolha o setor:</p>
+            <ul className="space-y-2 mb-2 text-left">
+              {setores.map(x => (
+                <li key={x.slug}>
+                  <button onClick={() => usuario && void abrir(x, usuario)} className="w-full flex items-center gap-2 border border-slate-200 rounded-lg px-3 py-2 hover:border-[#007f3f] hover:bg-emerald-50 transition-colors">
+                    <Building2 size={18} className="text-[#007f3f] shrink-0" />
+                    <span className="font-bold text-slate-800 truncate">{x.nome}</span>
+                    {x.legado && <span className="ml-auto text-[10px] text-slate-400">arquivo antigo</span>}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : (
+          <p className="text-sm text-slate-500 mt-4 mb-2">
+            {admin ? 'Ainda não há nenhum setor neste site.' : 'Nenhum setor disponível para você. Peça acesso ao administrador.'}
+          </p>
+        )}
+
+        {admin && (
+          <div className="mt-4 pt-4 border-t border-slate-200">
+            <p className="text-sm text-slate-500 mb-3">Adicionar um setor:</p>
             <label className="block cursor-pointer">
-              <div className="border-2 border-dashed border-slate-300 rounded-xl p-5 hover:border-[#007f3f] transition-colors">
-                <Upload className="mx-auto text-slate-400 mb-2" size={26} />
+              <div className="border-2 border-dashed border-slate-300 rounded-xl p-4 hover:border-[#007f3f] transition-colors">
+                <Upload className="mx-auto text-slate-400 mb-1" size={22} />
                 <p className="text-sm font-bold text-slate-700">{importando ? 'Importando…' : 'Importar arquivo de migração'}</p>
               </div>
-              <input type="file" accept="application/json,.json" className="hidden" disabled={importando} onChange={e => { const f = e.target.files?.[0]; if (f) void aoImportarSeed(f); }} />
+              <input type="file" accept="application/json,.json" className="hidden" disabled={importando} onChange={e => { const f = e.target.files?.[0]; if (f) void aoImportar(f); e.target.value = ''; }} />
             </label>
-
-            <div className="flex items-center gap-2 my-4">
+            <div className="flex items-center gap-2 my-3">
               <div className="flex-1 h-px bg-slate-200" /><span className="text-xs text-slate-400">ou</span><div className="flex-1 h-px bg-slate-200" />
             </div>
             <p className="text-sm text-slate-500 mb-2 text-left">Começar um setor <b>do zero</b> (ciclo, postos e tipos padrão do Refino; sem pessoas):</p>
@@ -461,14 +554,12 @@ export const AppSharePoint: React.FC = () => {
               <input value={nomeNovo} onChange={e => setNomeNovo(e.target.value)} placeholder="Nome do setor" className="flex-1 p-2 border border-slate-200 rounded-lg text-sm outline-none focus:ring-2 focus:ring-[#007f3f]" />
               <button onClick={() => void aoCriarDoZero()} disabled={criando} className="text-sm font-bold px-3 py-2 rounded-lg bg-[#007f3f] text-white hover:bg-[#00682f] disabled:opacity-60">{criando ? 'Criando…' : 'Criar'}</button>
             </div>
-          </>
-        ) : (
-          <p className="text-sm text-slate-500 mt-4">Aguardando o administrador importar os dados do setor.</p>
+          </div>
         )}
       </Moldura>
     );
   }
 
-  if (!meta || !usuario || !acesso) return <Moldura><p className="text-sm text-slate-400 mt-6 flex items-center justify-center gap-2"><Loader2 className="animate-spin" size={16} /> Carregando…</p></Moldura>;
-  return <ListaSP sp={sp} meta={meta} usuario={usuario} acesso={acesso} />;
+  if (!meta || !usuario || !acesso || !setor) return <Moldura erro={erro}><p className="text-sm text-slate-400 mt-6 flex items-center justify-center gap-2"><Loader2 className="animate-spin" size={16} /> Carregando…</p></Moldura>;
+  return <ListaSP key={setor.slug} sp={sp} setor={setor} meta={meta} usuario={usuario} acesso={acesso} podeTrocar={setores.length > 1 || usuario.isSiteAdmin} aoTrocarSetor={() => void trocarSetor()} />;
 };

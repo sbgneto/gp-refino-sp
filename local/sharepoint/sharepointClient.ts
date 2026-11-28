@@ -173,6 +173,57 @@ export class SharePointClient {
     return `${rel}/${nome}`;
   }
 
+  /** Caminho relativo ao servidor de uma pasta/arquivo dado relativo ao site. */
+  private relServidor(caminhoDoSite: string): string {
+    return `${this.caminhoServidor}/${caminhoDoSite}`.replace(/\/+/g, '/');
+  }
+
+  /** Existe o arquivo? Consulta só os metadados (não baixa o conteúdo). */
+  async arquivoExiste(pasta: string, nome: string): Promise<boolean> {
+    const rel = this.relServidor(`${pasta}/${nome}`);
+    try {
+      await this.pedir(`${this.web}/_api/web/getfilebyserverrelativeurl('${encodeURIComponent(rel)}')?$select=Name`);
+      return true;
+    } catch (e) {
+      if (e instanceof Error && /SP 404/.test(e.message)) return false;
+      throw e;
+    }
+  }
+
+  /**
+   * Nomes das subpastas de uma pasta (relativa ao site). Vazio se a pasta não
+   * existe. O SharePoint já corta as que o usuário não tem permissão de ver.
+   */
+  async listarPastas(pasta: string): Promise<string[]> {
+    const rel = this.relServidor(pasta);
+    try {
+      const d = await this.pedir(`${this.web}/_api/web/getfolderbyserverrelativeurl('${encodeURIComponent(rel)}')/folders?$select=Name&$filter=Name ne 'Forms'`);
+      return ((d.value || []) as Array<{ Name: string }>).map(f => f.Name).sort((a, b) => a.localeCompare(b));
+    } catch (e) {
+      if (e instanceof Error && /SP 404/.test(e.message)) return [];
+      throw e;
+    }
+  }
+
+  /**
+   * Garante que a pasta existe, criando cada nível que faltar. O primeiro nível
+   * é a biblioteca (ex.: `SiteAssets`) e já existe — não se cria.
+   */
+  async garantirPasta(pasta: string): Promise<void> {
+    const niveis = pasta.split('/').filter(Boolean);
+    let acumulado = niveis[0] ?? '';
+    for (const nivel of niveis.slice(1)) {
+      acumulado += `/${nivel}`;
+      const rel = this.relServidor(acumulado);
+      try {
+        await this.escrever(`${this.web}/_api/web/folders/add('${encodeURIComponent(rel)}')`);
+      } catch (e) {
+        // Já existe: o resultado é o mesmo que se queria.
+        if (!(e instanceof Error && /already exists|já existe|SP 409/i.test(e.message))) throw e;
+      }
+    }
+  }
+
   /** Baixa o conteúdo de texto de um arquivo pela URL relativa ao servidor. null se não existe. */
   async baixarArquivo(relativoServidor: string): Promise<string | null> {
     const url = `${this.web}/_api/web/getfilebyserverrelativeurl('${encodeURIComponent(relativoServidor)}')/$value`;

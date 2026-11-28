@@ -24,7 +24,7 @@ export default defineConfig({
                 test: {
                     name: 'logica',
                     environment: 'node',
-                    include: ['utils/**/*.test.ts', 'components/**/*.test.ts'],
+                    include: ['utils/**/*.test.ts', 'components/**/*.test.ts', 'local/**/*.test.ts'],
                 },
             },
             {

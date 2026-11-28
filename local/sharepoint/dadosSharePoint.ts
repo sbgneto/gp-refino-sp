@@ -1,55 +1,52 @@
 /**
- * Dados do app (o "retrato" — dados.json) numa biblioteca do SharePoint, no
- * lugar da pasta do OneDrive. Reutiliza `snapshotAtual`/`importarSnapshot` do
- * app offline — muda só ONDE o arquivo mora (REST same-origin, quase instantâneo).
+ * Dados de UM setor (o "retrato" — dados.json — e a auditoria) numa pasta de
+ * biblioteca do SharePoint. Todas as funções recebem o `Setor` (ver `setores.ts`):
+ * quem decide o caminho dos arquivos é ele, então o mesmo código serve ao setor
+ * em pasta própria e ao setor legado (um site = um setor).
+ *
+ * Reutiliza `snapshotAtual`/`importarSnapshot`: muda só ONDE o arquivo mora
+ * (REST same-origin, quase instantâneo).
  */
-import { SharePointClient } from './sharepointClient';
 import { importarSnapshot, Snapshot, MetaPessoal } from '../snapshot';
 import { snapshotAtual } from '../sincronizarPasta';
 import { snapshotSetorNovo } from './setorDoZero';
 import { estado, Linha } from '../banco/estado';
+import { ClienteSetores, Setor, caminhoDoArquivo, criarPastaDoSetor } from './setores';
 
-const PASTA = 'SiteAssets';
-const ARQ = 'gp-pessoal-dados.json';
-// Auditoria em arquivos PRÓPRIOS, separados do dados.json:
-//  - base (histórico vindo do export online, só leitura);
-//  - offline (o que foi feito no app; o editor reescreve, cresce devagar).
-const ARQ_AUD_BASE = 'gp-pessoal-auditoria.json';
-const ARQ_AUD_OFFLINE = 'gp-pessoal-auditoria-offline.json';
-
-// Ids do arquivo-base lidos nesta sessão: o arquivo offline é tudo que NÃO está
-// na base (os logs criados aqui). Guardado em módulo porque o editor regrava só
-// os offline, sem reenviar os 60 dias de histórico a cada alteração.
+// Ids do arquivo-base de auditoria lidos nesta sessão: o arquivo offline é tudo
+// que NÃO está na base (os logs criados aqui). Fica em módulo porque o editor
+// regrava só os offline, sem reenviar o histórico importado a cada alteração.
+// `carregarAuditoria` reinicia isto a cada carga (troca de setor inclusive).
 let idsBaseAuditoria = new Set<string>();
 
-/** URL relativa ao servidor do arquivo de dados. */
-export function caminhoDados(sp: SharePointClient): string {
-  return `${sp.caminhoServidor}/${PASTA}/${ARQ}`;
+/** Caminho relativo ao servidor do arquivo de dados do setor. */
+export function caminhoDados(sp: Pick<ClienteSetores, 'caminhoServidor'>, setor: Setor): string {
+  return caminhoDoArquivo(sp, setor, 'dados');
 }
 
-/** Lê o retrato da biblioteca para o banco em memória. null se ainda não existe. */
-export async function carregarDados(sp: SharePointClient): Promise<MetaPessoal | null> {
-  const txt = await sp.baixarArquivo(caminhoDados(sp));
+/** Lê o retrato do setor para o banco em memória. null se o arquivo ainda não existe. */
+export async function carregarDados(sp: ClienteSetores, setor: Setor): Promise<MetaPessoal | null> {
+  const txt = await sp.baixarArquivo(caminhoDados(sp, setor));
   if (!txt) return null;
   return importarSnapshot(JSON.parse(txt) as Snapshot);
 }
 
-/** Grava o retrato atual na biblioteca (só o editor chama). */
-export async function salvarDados(sp: SharePointClient, meta: MetaPessoal): Promise<void> {
-  await sp.subirArquivo(PASTA, ARQ, JSON.stringify(snapshotAtual(meta)));
+/** Grava o retrato atual na pasta do setor (só o editor chama). */
+export async function salvarDados(sp: ClienteSetores, setor: Setor, meta: MetaPessoal): Promise<void> {
+  await sp.subirArquivo(setor.pasta, setor.arq.dados, JSON.stringify(snapshotAtual(meta)));
 }
 
-/** Lê os arquivos de auditoria (base histórica + offline) para o banco. */
-export async function carregarAuditoria(sp: SharePointClient): Promise<void> {
-  const ler = async (arq: string): Promise<Linha[]> => {
+/** Lê os arquivos de auditoria do setor (base histórica + offline) para o banco. */
+export async function carregarAuditoria(sp: ClienteSetores, setor: Setor): Promise<void> {
+  const ler = async (qual: 'auditoria' | 'auditoriaOffline'): Promise<Linha[]> => {
     try {
-      const txt = await sp.baixarArquivo(`${sp.caminhoServidor}/${PASTA}/${arq}`);
+      const txt = await sp.baixarArquivo(caminhoDoArquivo(sp, setor, qual));
       if (!txt) return [];
       const v = JSON.parse(txt);
       return Array.isArray(v) ? v as Linha[] : [];
     } catch { return []; }
   };
-  const [base, offline] = await Promise.all([ler(ARQ_AUD_BASE), ler(ARQ_AUD_OFFLINE)]);
+  const [base, offline] = await Promise.all([ler('auditoria'), ler('auditoriaOffline')]);
   idsBaseAuditoria = new Set(base.map(l => l.id as string));
   // Dedup por id (base manda); garante id para linhas sem id.
   const porId = new Map<string, Linha>();
@@ -60,29 +57,29 @@ export async function carregarAuditoria(sp: SharePointClient): Promise<void> {
   estado.definirTabela('audit_logs', [...porId.values()]);
 }
 
-/** Grava SÓ os logs criados no app (fora da base) no arquivo offline. */
-export async function salvarAuditoria(sp: SharePointClient): Promise<void> {
+/** Grava SÓ os logs criados no app (fora da base) no arquivo offline do setor. */
+export async function salvarAuditoria(sp: ClienteSetores, setor: Setor): Promise<void> {
   const offline = estado.tabela('audit_logs').filter(l => !idsBaseAuditoria.has(l.id as string));
-  await sp.subirArquivo(PASTA, ARQ_AUD_OFFLINE, JSON.stringify(offline));
-}
-
-/** Importa um seed (arquivo escolhido pelo admin) e o grava na biblioteca. */
-export async function importarSeed(sp: SharePointClient, texto: string): Promise<MetaPessoal> {
-  const meta = await importarSnapshot(JSON.parse(texto) as Snapshot);
-  await salvarDados(sp, meta);
-  return meta;
+  await sp.subirArquivo(setor.pasta, setor.arq.auditoriaOffline, JSON.stringify(offline));
 }
 
 /**
- * Cria um setor NOVO (do zero) com os defaults do Refino e o grava na biblioteca.
- * Recusa se já existe um retrato (um site = um setor): o admin deve começar num
- * site vazio para não sobrescrever dados.
+ * Importa o arquivo de um setor (o que o admin escolheu) criando a pasta dele.
+ * O nome do setor vem do próprio arquivo. O arquivo é validado ANTES de criar
+ * qualquer pasta, para um arquivo inválido não deixar um setor vazio para trás.
  */
-export async function criarSetorDoZero(sp: SharePointClient, nome: string): Promise<MetaPessoal> {
-  if (await sp.baixarArquivo(caminhoDados(sp))) {
-    throw new Error('Este site já tem um setor. Use um site vazio para criar outro.');
-  }
-  const meta = await importarSnapshot(snapshotSetorNovo(nome));
-  await salvarDados(sp, meta);
-  return meta;
+export async function importarSetor(sp: ClienteSetores, texto: string): Promise<{ setor: Setor; meta: MetaPessoal }> {
+  const snap = JSON.parse(texto) as Snapshot;
+  const meta = await importarSnapshot(snap); // valida o formato (lança se inválido)
+  const setor = await criarPastaDoSetor(sp, snap.setor.name);
+  await salvarDados(sp, setor, meta);
+  return { setor, meta };
+}
+
+/** Cria um setor NOVO (do zero) com os defaults do Refino, em pasta própria. */
+export async function criarSetorDoZero(sp: ClienteSetores, nome: string): Promise<{ setor: Setor; meta: MetaPessoal }> {
+  const setor = await criarPastaDoSetor(sp, nome); // recusa nome inválido ou repetido
+  const meta = await importarSnapshot(snapshotSetorNovo(nome.trim()));
+  await salvarDados(sp, setor, meta);
+  return { setor, meta };
 }

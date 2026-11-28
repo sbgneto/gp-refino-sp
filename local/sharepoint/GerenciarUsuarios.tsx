@@ -57,10 +57,13 @@ interface Linha { login: string; nome: string; email: string; }
 
 export const GerenciarUsuarios: React.FC<{
   sp: SharePointClient;
+  /** Slug do setor: os papéis são por pessoa E setor. */
+  slug: string;
+  setorNome: string;
   empregados: Employee[]; // sem SYSTEM
   meuLogin: string;
   onVoltar: () => void;
-}> = ({ sp, empregados, meuLogin, onVoltar }) => {
+}> = ({ sp, slug, setorNome, empregados, meuLogin, onVoltar }) => {
   const [usuarios, setUsuarios] = useState<UsuarioSite[]>([]);
   const [vinculos, setVinculos] = useState<Map<string, Vinculo>>(new Map());
   const [carregando, setCarregando] = useState(true);
@@ -74,7 +77,7 @@ export const GerenciarUsuarios: React.FC<{
     let vivo = true;
     void (async () => {
       try {
-        const [us, vs] = await Promise.all([listarUsuariosDoSite(sp), listarVinculos(sp)]);
+        const [us, vs] = await Promise.all([listarUsuariosDoSite(sp), listarVinculos(sp, slug)]);
         if (!vivo) return;
         setUsuarios(us);
         setVinculos(new Map(vs.map(v => [chaveLogin(v.login), v])));
@@ -82,7 +85,7 @@ export const GerenciarUsuarios: React.FC<{
       finally { if (vivo) setCarregando(false); }
     })();
     return () => { vivo = false; };
-  }, [sp]);
+  }, [sp, slug]);
 
   const empregadosOrdenados = useMemo(() => [...empregados].sort((a, b) => a.name.localeCompare(b.name)), [empregados]);
 
@@ -101,7 +104,7 @@ export const GerenciarUsuarios: React.FC<{
     const novo: Vinculo = { ...atual, nome: linha.nome, ...patch };
     setSalvando(linha.login); setErro('');
     try {
-      await salvarVinculo(sp, linha.login, linha.nome, novo.empregadoId, novo.papel);
+      await salvarVinculo(sp, linha.login, linha.nome, novo.empregadoId, novo.papel, slug);
       setVinculos(prev => { const m = new Map(prev); m.set(linha.login, novo); return m; });
       setSalvo(linha.login); setTimeout(() => setSalvo(s => (s === linha.login ? null : s)), 1200);
     } catch (e) { setErro('Falha ao salvar: ' + (e instanceof Error ? e.message : String(e))); }
@@ -113,7 +116,7 @@ export const GerenciarUsuarios: React.FC<{
     if (!v?.id) return;
     setSalvando(linha.login);
     try {
-      await removerVinculo(sp, v.id);
+      await removerVinculo(sp, v.id, slug);
       setVinculos(prev => { const m = new Map(prev); m.delete(linha.login); return m; });
     } catch (e) { setErro('Falha ao remover: ' + (e instanceof Error ? e.message : String(e))); }
     finally { setSalvando(s => (s === linha.login ? null : s)); }
@@ -138,7 +141,7 @@ export const GerenciarUsuarios: React.FC<{
     <div className="min-h-[80vh] bg-slate-100">
       <div className="bg-white border-b border-slate-200 px-3 py-2 sticky top-0 z-10 flex items-center justify-between">
         <button onClick={onVoltar} className="text-xs font-bold text-slate-600 hover:text-[#007f3f] flex items-center gap-1"><ChevronLeft size={16} /> Voltar</button>
-        <span className="text-sm font-bold text-slate-800 flex items-center gap-1"><UsersRound size={15} /> Usuários e acesso</span>
+        <span className="text-sm font-bold text-slate-800 flex items-center gap-1"><UsersRound size={15} /> Usuários e acesso — {setorNome}</span>
         <span className="w-12" />
       </div>
 

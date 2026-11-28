@@ -26,21 +26,33 @@ Proficiência, Conformidade trabalhista (7º dia, interstício, HE), Ranking, Co
 | Acesso | List `GPUsuarios` liga cada pessoa (login SSO) a um empregado e a um papel (ADMINISTRADOR…EMPREGADO, ou CONVIDADO). A matriz de permissões do setor decide o que cada papel vê e faz. |
 | Auditoria | `audit_logs` em arquivo próprio; cada alteração registra o usuário SSO. |
 
-## Arquivos no SharePoint
+## Vários setores, um app só
 
-Hoje: **um site = um setor**. Na biblioteca `SiteAssets` do site:
+Um **único** `gp-pessoal.js` atende todos os setores. Cada setor tem **uma pasta** com os próprios
+arquivos, na biblioteca `SiteAssets` do site:
 
-| Arquivo | Função |
-|---|---|
-| `gp-pessoal.js` | O app (gerado por `npm run build`). |
-| `gp-pessoal-dados.json` | Retrato do setor: empregados, registros, alocações (janela de ±45 dias), proficiências, configuração, permissões. |
-| `gp-pessoal-auditoria.json` | Histórico de auditoria importado do online (base, somente leitura). |
-| `gp-pessoal-auditoria-offline.json` | Auditoria gerada no próprio app (o editor reescreve). |
+```
+SiteAssets/gp-pessoal.js                              o app (um só — atualizar = um upload)
+SiteAssets/GP/setores/<setor>/dados.json              retrato do setor (empregados, registros, alocações…)
+SiteAssets/GP/setores/<setor>/auditoria.json          histórico de auditoria importado (leitura)
+SiteAssets/GP/setores/<setor>/auditoria-offline.json  auditoria gerada no app (o editor reescreve)
+SiteAssets/GP/setores/<setor>/setor.json              manifesto: { "nome": "Nome de exibição" }
+```
 
-Listas criadas sozinhas pelo app na primeira execução: `GPEdicao` (lease) e `GPUsuarios` (acessos).
+Ao abrir a página, o app lista os setores que **a pessoa tem permissão de ver** (o SharePoint já
+esconde as pastas sem acesso) e ela escolhe um — ou abre direto por link: `.../pagina.aspx?setor=<setor>`.
+O ícone de **trocar de setor** no cabeçalho volta à lista. O app lembra o último setor usado.
 
-> **Multissetor** (um app central + uma pasta por setor) está **planejado**, ainda não implementado.
-> Ver `CLAUDE.md` → "Multissetor".
+Cada setor tem o **seu** editor (a trava é por setor), os **seus** acessos (papel por pessoa *e* setor)
+e a **sua** auditoria. Para isolar de verdade quem enxerga qual setor, ajuste a **permissão da pasta**
+do setor no SharePoint — veja [`docs/multissetor.md`](docs/multissetor.md).
+
+Listas criadas sozinhas pelo app na primeira execução: `GPEdicao` (um item por setor, a trava) e
+`GPUsuarios` (um item por pessoa, com o papel em cada setor).
+
+> **Sites que já usavam a versão de um setor por site** continuam funcionando sem migrar: o arquivo
+> antigo `SiteAssets/gp-pessoal-dados.json` aparece como um setor "(arquivo antigo)". Para trazê-lo para
+> o formato novo, veja `docs/multissetor.md`.
 
 ## Publicar
 
@@ -53,18 +65,20 @@ Listas criadas sozinhas pelo app na primeira execução: `GPEdicao` (lease) e `G
    <script src="/teams/SEU-SITE/SiteAssets/gp-pessoal.js"></script>
    ```
 
-4. Abra a página. O primeiro acesso de um **administrador do site** mostra a tela de início:
-   **importar** o arquivo de um setor existente, ou **criar um setor do zero** (já com ciclo, postos,
-   tipos e permissões padrão do Refino).
-5. Entre em **Usuários** (ícone no cabeçalho) e ligue cada pessoa a um empregado e a um papel. Quem
-   não tem vínculo entra como **Convidado** (só leitura).
+   Várias páginas (inclusive de outros sites) podem apontar para o **mesmo** script — atualizar o app
+   é um upload só. Os dados e os acessos ficam no site da página (`/_api` é relativo a ele).
+4. Abra a página. Um **administrador do site** vê a tela de setores e pode **importar** o arquivo de um
+   setor existente (a pasta é criada com o nome que está no arquivo) ou **criar um setor do zero** (já
+   com ciclo, postos, tipos e permissões padrão do Refino).
+5. Dentro do setor, abra **Usuários** (ícone no cabeçalho) e ligue cada pessoa a um empregado e a um
+   papel **naquele setor**. Quem não tem vínculo entra como **Convidado** (só leitura).
 
 ## Importar um setor que já existe online
 
 Os arquivos são gerados a partir do banco do app online. O passo a passo e o SQL estão em
-[`docs/gerar-arquivos-de-setor.md`](docs/gerar-arquivos-de-setor.md). Resumo:
-`gp-pessoal-dados.json` (importado pela tela inicial) e `gp-pessoal-auditoria.json` (subido direto
-em `SiteAssets`).
+[`docs/gerar-arquivos-de-setor.md`](docs/gerar-arquivos-de-setor.md). Resumo: o arquivo de dados é
+**importado pela tela de setores** (cria a pasta do setor) e a auditoria é subida direto na pasta do
+setor, como `auditoria.json`.
 
 ## Desenvolvimento
 
@@ -88,6 +102,7 @@ telas sem o site, use os testes; para testar de ponta a ponta, suba o bundle num
   específicos). Consulta nova pode exigir implementar o operador em `local/banco/consulta.ts`.
 - Sem Realtime: a sincronização entre pessoas é por lease + poll.
 - Sem push, sem login próprio, sem PWA — nada disso faz sentido dentro do SharePoint.
+- O isolamento entre setores depende da **permissão da pasta** no SharePoint; o papel dentro do setor é do app.
 
 ## Segurança
 
@@ -101,11 +116,11 @@ com import dinâmico).
 ```
 supabase.ts            o "banco": cliente em memória com a forma do Supabase
 local/
-  sharepoint/          cliente REST, dados, acessos, lease, bootstrap, telas *Real
+  sharepoint/          cliente REST, setores (multissetor), dados, acessos, lease, bootstrap, telas *Real
   banco/               banco em memória (consulta, rpcs, tabelas, persistência)
   *.ts(x)              snapshot, edição, auditoria, lease (trava), telas reais
 components/ hooks/ utils/ services/ types.ts data.ts
                        telas e regras de negócio (originárias do GP Refino; hoje deste repo)
 scripts/               verificar.sh, audit-gate.sh
-docs/                  guias operacionais
+docs/                  guias operacionais (multissetor, geração dos arquivos de setor)
 ```

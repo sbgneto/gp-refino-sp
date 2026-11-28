@@ -5,8 +5,8 @@ gera-se dois arquivos a partir do Supabase e sobe-se no SharePoint:
 
 | Arquivo | Como entra no app |
 |---|---|
-| `gp-pessoal-dados.json` | Tela inicial do admin → **Importar arquivo de migração** (site sem dados), ou substituir o arquivo em `SiteAssets`. |
-| `gp-pessoal-auditoria.json` | Subir direto em `SiteAssets` (o app lê no carregamento). |
+| `gp-pessoal-dados.json` | Tela de setores (admin do site) → **Importar arquivo de migração**: o app cria `SiteAssets/GP/setores/<setor>/` e grava o arquivo como `dados.json`. Para **atualizar** um setor que já existe, substitua o `dados.json` da pasta dele. |
+| `gp-pessoal-auditoria.json` | Subir direto na pasta do setor, com o nome **`auditoria.json`** (o app lê no carregamento). |
 
 Rode as consultas no **SQL Editor** do Supabase (ou por qualquer cliente Postgres) com permissão de
 leitura. **Somente leitura** — nenhuma das consultas escreve. O resultado é **uma única célula** com o
