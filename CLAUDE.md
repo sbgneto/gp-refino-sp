@@ -108,6 +108,10 @@ Comportamentos que imitam o Postgres e que **não** podem ser "simplificados":
 - Componente auxiliar (ex.: `Moldura`) **fora** do render de quem o usa: declarado dentro, vira tipo novo a
   cada render e remonta os filhos (o campo de texto perde o foco a cada tecla).
 - `exceljs` **sempre** com `await import('exceljs')`, nunca import estático.
+- **`.npmrc` tem `legacy-peer-deps=true` e o `package-lock.json` foi gerado assim.** Sem isso o
+  `npm ci` do CI rejeita o lock ("lock file's X does not satisfy Y") enquanto a instalação local passa.
+  Mudou dependência? Rode `npm install` COM o `.npmrc` e commite o lock. Para simular o CI de verdade:
+  copie só os arquivos versionados para uma pasta limpa e rode `npm ci` + `npm run verificar` lá.
 - Fim de linha **LF**. Sem `dangerouslySetInnerHTML`, sem credencial no código.
 - Auditoria com `->>`: `details` é objeto no banco local; chave nova de filtro precisa existir no log.
 
