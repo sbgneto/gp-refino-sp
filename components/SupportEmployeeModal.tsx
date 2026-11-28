@@ -4,7 +4,6 @@ import { X, Camera, Loader2, MapPin, Phone, User, Search, Save, Trash2, Car } fr
 import { supabase } from '../supabase';
 import { useToast } from './ToastProvider';
 import { useConfirm } from './ConfirmProvider';
-import { compressImage } from '../utils/imageUtils';
 
 interface SupportEmployeeModalProps {
     isOpen: boolean;
