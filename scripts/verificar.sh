@@ -7,7 +7,7 @@ falhou=()
 passo() { printf '\n\033[1m▶ %s\033[0m\n' "$1"; shift; "$@" || falhou+=("$1"); }
 passo "Testes (vitest)" npm test --silent
 passo "Tipos (tsc)" npx tsc --noEmit
-passo "Build (gp-manutencao.html)" npm run build --silent
+passo "Build (gp-pessoal.js)" npm run build --silent
 printf '\n\033[1m▶ Security audit (advisories high/critical)\033[0m\n'
 npm audit --json > audit-results.json 2>/dev/null || true
 bash scripts/audit-gate.sh audit-results.json || falhou+=("audit")

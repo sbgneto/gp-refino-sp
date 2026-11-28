@@ -12,6 +12,7 @@ import tailwindcss from 'tailwindcss';
 import autoprefixer from 'autoprefixer';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+// @ts-ignore — config JS sem declaração de tipos
 import configTailwind from './tailwind.config.js';
 
 const RAIZ = path.dirname(fileURLToPath(import.meta.url));
@@ -20,6 +21,7 @@ export default defineConfig({
   base: './',
   define: {
     __APP_BUILD_ID__: JSON.stringify(0),
+    __APP_VERSION__: JSON.stringify('gp-refino-sp'),
     'process.env.NODE_ENV': JSON.stringify('production'),
     global: 'globalThis',
   },

@@ -2,7 +2,6 @@
 import React, { useMemo, useState, useEffect, useCallback } from 'react';
 import EmployeeAvatar from './EmployeeAvatar';
 import EmployeeIdentifiers from './EmployeeIdentifiers';
-import ReinforcementOpportunityPush from './PushAdmin/ReinforcementOpportunityPush';
 import { Employee, EmployeeRecord, ShiftConfig, DailyAllocation, StopAllocation, ShiftCycle, WorkStation, WorkStationWithConfig, GeneralSettings, User, UserRole, SectorUser, ReinforcementJustification, WorkStationConfig, MaintenanceStop, AbsenceType } from '../types';
 import { X, Check, UserPlus, ArrowLeftRight, FileText, User as UserIcon, Lightbulb, Unlock, Lock, Trash2, AlertTriangle, GraduationCap, Edit2, Plus, ChevronDown, ChevronUp, CalendarOff, CalendarRange } from 'lucide-react';
 import { supabase } from '../supabase';
@@ -1655,23 +1654,7 @@ const AllocationModal: React.FC<AllocationModalProps> = ({
                         */}
                         {showReforco && !selectedCell.employeeId && !currentOccupantReforcoRecord
                             && sectorId && sectorSlug && canManageSchedule === true && (
-                            <ReinforcementOpportunityPush
-                                sectorId={sectorId}
-                                sectorSlug={sectorSlug}
-                                date={selectedCell.date}
-                                shiftId={selectedCell.shiftId}
-                                shiftName={shifts.find(sh => sh.id === selectedCell.shiftId)?.name || selectedCell.shiftId}
-                                stationId={selectedCell.stationId}
-                                stationName={selectedCell.stationName}
-                                position={selectedCell.rowIndex}
-                                usefulStationNames={reinforcementSuggestions.map(sg => sg.stationName)}
-                                group={selectedCell.type === 'ADM' ? 'ADM' : shiftGroup}
-                                hours={defaultDuration}
-                                candidateEmployeeIds={filteredReforcoCandidates.map(c => c.emp.id)}
-                                remunerado={!isUnpaidReinforcement}
-                                currentUser={currentUser}
-                                canManage={canManageSchedule === true}
-                            />
+                            null
                         )}
                     </div>
                 )}

@@ -15,7 +15,6 @@ import { hasPermission, Permission } from '../utils/permissions';
 import { useConfirm } from './ConfirmProvider';
 import ReinforcementOpportunityAccept from './ReinforcementOpportunityAccept';
 import ReinforcementOpportunityCardBadge, { AnnouncedVacancyView } from './ReinforcementOpportunityCardBadge';
-import ReinforcementOpportunityPush from './PushAdmin/ReinforcementOpportunityPush';
 import { useMyReinforcementOpportunities } from '../hooks/useReinforcementOpportunity';
 import { useAnnouncedVacancies } from '../hooks/useAnnouncedVacancies';
 import { validateReforcoLogic } from '../utils/validationUtils'; // Importar validateReforcoLogic
@@ -1454,20 +1453,7 @@ const ReinforcementListView: React.FC<ReinforcementListViewProps> = ({
                                                     {canManage && selectedNeedId === needId && sectorSlug && (
                                                         <div onClick={(e) => e.stopPropagation()}>
                                                             {candidatosDaVagaSelecionada.length > 0 ? (
-                                                                <ReinforcementOpportunityPush
-                                                                    sectorId={sectorId}
-                                                                    sectorSlug={sectorSlug}
-                                                                    date={need.date}
-                                                                    shiftId={need.shift.id}
-                                                                    shiftName={need.shift.name}
-                                                                    usefulStationNames={need.usefulSkills.map((s: any) => s.stationName)}
-                                                                    group={need.scheduledGroup}
-                                                                    vagas={need.vacancies}
-                                                                    candidateEmployeeIds={candidatosDaVagaSelecionada}
-                                                                    hours={need.shift.duration || 8}
-                                                                    currentUser={currentUser}
-                                                                    canManage={!!canManage}
-                                                                />
+                                                                null
                                                             ) : (
                                                                 <p className="mt-3 text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-lg p-2.5">
                                                                     Nenhum empregado da lista está elegível a esta vaga — não há

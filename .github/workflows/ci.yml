@@ -32,14 +32,14 @@ jobs:
       - name: Tipos (tsc)
         run: npx tsc --noEmit
 
-      - name: Build (gp-manutencao.html)
+      - name: Build (gp-pessoal.js)
         run: npm run build
 
-      - name: Guardar o HTML gerado
+      - name: Guardar o bundle gerado
         uses: actions/upload-artifact@v4
         with:
-          name: gp-manutencao-html
-          path: local/dist/gp-manutencao.html
+          name: gp-pessoal-js
+          path: dist/gp-pessoal.js
 
       # A regra e as exceções moram só em scripts/audit-gate.sh.
       - name: Gate de advisories (high/critical)
